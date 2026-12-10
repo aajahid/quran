@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "aaj.quran",
+  "name": "Quran",
+  "version": "1.0.0",
+  "author": "aaj",
+  "description": "Quran player status in the bar: shows the current ayah, controls playback, and opens the full app",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": { "displayName": "Quran", "description": "Quran player status and controls for the middle of the bar", "category": "Media", "allowMultiple": false, "defaultSection": "center" }
+}

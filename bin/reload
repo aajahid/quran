@@ -1,0 +1,50 @@
+#!/bin/bash
+# bin/reload          rebuild, reinstall, restart the running app
+# bin/reload --watch  same, again whenever a source file changes
+#
+# The app is single-instance, so a relaunch made by hand would only
+# raise the old window. This closes it first, then starts the new
+# build from ~/.local/bin.
+set -u
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+
+stop_app() {
+  pkill -x quran 2>/dev/null
+  for _ in $(seq 1 50); do
+    pgrep -x quran >/dev/null || return 0
+    sleep 0.1
+  done
+  pkill -9 -x quran 2>/dev/null
+}
+
+rebuild_and_run() {
+  stop_app
+  if ! "$root/bin/build"; then
+    echo "reload: build failed, app left closed" >&2
+    return 1
+  fi
+  cmake --install "$root/build" --prefix ~/.local >/dev/null
+  nohup ~/.local/bin/quran >/tmp/quran.log 2>&1 &
+  echo "reload: started quran (pid $!)"
+}
+
+if [[ "${1:-}" != "--watch" ]]; then
+  rebuild_and_run
+  exit $?
+fi
+
+echo "reload: watching $root/src, restarting on change (Ctrl-C stops)"
+rebuild_and_run || true
+marker="$(mktemp)"
+trap 'rm -f "$marker"' EXIT
+touch "$marker"
+while true; do
+  sleep 2
+  if find "$root/src" "$root/CMakeLists.txt" "$root/quran.json" -newer "$marker" -print -quit 2>/dev/null | grep -q .; then
+    sleep 1
+    touch "$marker"
+    echo "reload: change detected, rebuilding"
+    rebuild_and_run || true
+  fi
+done

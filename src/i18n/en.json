@@ -1,12 +1,26 @@
 {
+  "Ayahs": "Ayahs",
+  "Bangla": "Bangla",
   "Definitions": "Definitions",
+  "English": "English",
+  "Filter surahs": "Filter surahs",
   "Loading the Quran": "Loading the Quran",
+  "Minimize to bar": "Minimize to bar",
+  "Next": "Next",
+  "No surahs match": "No surahs match",
   "Pause": "Pause",
   "Play": "Play",
+  "Play from here": "Play from here",
+  "Playing": "Playing",
+  "Previous": "Previous",
   "Quit": "Quit",
   "Reciter": "Reciter",
   "Restart": "Restart",
+  "Seek back 10 seconds": "Seek back 10 seconds",
+  "Seek forward 10 seconds": "Seek forward 10 seconds",
   "Show or hide the shortcuts": "Show or hide the shortcuts",
+  "Surahs": "Surahs",
   "Toggle play and pause": "Toggle play and pause",
-  "Translations": "Translations"
+  "Translation": "Translation",
+  "Transliteration": "Transliteration"
 }

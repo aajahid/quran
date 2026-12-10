@@ -181,6 +181,26 @@ private slots:
         QCOMPARE(backend.selectedAyahId(), 2);
         backend.setReciter(1);
         QCOMPARE(backend.reciterIndex(), 1);
+
+        // The surahs, and the ayahs of the selected one.
+        QCOMPARE(backend.surahs().count(), 114);
+        QCOMPARE(backend.surahs().first().value<QVariantMap>().value("ayahCount").toInt(), 7);
+        QCOMPARE(backend.selectedSurahId(), 1);
+        QCOMPARE(backend.surahAyahs().count(), 7);
+        backend.selectSurah(2);
+        QCOMPARE(backend.selectedSurahId(), 2);
+        QCOMPARE(backend.surahAyahs().count(), 286);
+        // Selecting a surah selects its first ayah.
+        QCOMPARE(backend.selectedAyahId(), 8);
+        backend.selectAyah(1);
+        QCOMPARE(backend.selectedSurahId(), 1);
+        QCOMPARE(backend.surahAyahs().count(), 7);
+
+        // Seeking with nothing loaded is a no-op, not a crash.
+        QCOMPARE(backend.positionMs(), 0);
+        QCOMPARE(backend.durationMs(), 0);
+        backend.seekBy(5000);
+        QCOMPARE(backend.positionMs(), 0);
     }
 
     void themeFallsBack() {
@@ -397,15 +417,21 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
-        // The ayah list is there, and the selected ayah's title is not empty.
+        // The surah navigation and the ayah list are there, the selected
+        // surah is the first one, and the seek bar is in the player.
+        auto *surahs = item(window->contentItem(), "surahList");
+        QVERIFY(surahs);
         auto *list = item(window->contentItem(), "ayahList");
         QVERIFY(list);
-        auto *title = window->findChild<QQuickItem *>("selectedAyahTitle");
-        QVERIFY(title);
-        // The selected ayah is the first one, so its title is "sura aya".
-        QCOMPARE(title->property("text").toString(),
-                 backend.ayahs().at(0).value<QVariantMap>().value("suraName").toString() + " "
-                     + backend.ayahs().at(0).value<QVariantMap>().value("aya").toString());
+        QVERIFY(window->findChild<QQuickItem *>("seekSlider"));
+        QVERIFY(window->findChild<QQuickItem *>("playButton"));
+        QVERIFY(window->findChild<QQuickItem *>("minimizeButton"));
+        auto *surahTitle = window->findChild<QQuickItem *>("selectedSurahTitle");
+        QVERIFY(surahTitle);
+        const QVariantMap firstSurah = backend.surahs().at(0).value<QVariantMap>();
+        QCOMPARE(surahTitle->property("text").toString(),
+                 firstSurah.value("id").toString() + ". " + firstSurah.value("name").toString() + "  "
+                     + firstSurah.value("nameAr").toString());
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Quran
+Comment=Play the Quran, read its ayahs, translations and definitions
+Name[da]=Quran
+Comment[da]=Spil Quran, læs dens ayah, oversættelser og definitioner
+Exec=quran %f
+Icon=quran
+Terminal=false
+Categories=Utility;
+StartupWMClass=quran

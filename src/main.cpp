@@ -22,6 +22,7 @@
 
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
+    app.setOrganizationName("aaj");
     app.setApplicationName("quran");
     app.setApplicationVersion("0.1.0");
 

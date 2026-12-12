@@ -1,6 +1,7 @@
 #include "backend.h"
 
 #include <QDebug>
+#include <functional>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -8,7 +9,15 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QCoreApplication>
+#include <QDesktopServices>
+#include <QDirIterator>
+#include <QFileInfo>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QSettings>
+#include <QStandardPaths>
 
 
 #include <QMediaPlayer>
@@ -154,6 +163,87 @@ QuranData loadQuranData(const QString &path) {
 Backend::Backend(const QString &dataPath, QObject *parent)
     : QObject(parent) {
     m_dataPath = dataPath.isEmpty() ? QDir(QCoreApplication::applicationDirPath()).filePath("quran.json") : dataPath;
+    m_settings = new QSettings(QStringLiteral("aaj"), QStringLiteral("quran"), this);
+    const QString saved = m_settings->value(QStringLiteral("cacheDir")).toString();
+    m_arabicFontSize = qMax(14, qMin(56, m_settings->value(QStringLiteral("arabicFontSize"), 24).toInt()));
+    m_showTransliteration = m_settings->value(QStringLiteral("showTransliteration"), true).toBool();
+    m_transliterationFontSize = qMax(10, qMin(40, m_settings->value(QStringLiteral("transliterationFontSize"), 16).toInt()));
+    m_showTranslation = m_settings->value(QStringLiteral("showTranslation"), true).toBool();
+    m_translationFontSize = qMax(10, qMin(40, m_settings->value(QStringLiteral("translationFontSize"), 16).toInt()));
+    m_showDefinitions = m_settings->value(QStringLiteral("showDefinitions"), true).toBool();
+    m_definitionsFontSize = qMax(10, qMin(40, m_settings->value(QStringLiteral("definitionsFontSize"), 14).toInt()));
+    m_showEnglish = m_settings->value(QStringLiteral("showEnglish"), true).toBool();
+    m_showBangla = m_settings->value(QStringLiteral("showBangla"), true).toBool();
+    m_cacheDir = QDir::cleanPath(saved.isEmpty() ? defaultCacheDir() : saved);
+    m_net = new QNetworkAccessManager(this);
+    m_stateClock.start();
+    // Last player state (ayah, position, reciter, repeat) is kept in
+    // settings: immediately on track or mode changes and pauses,
+    // throttled to every two seconds while the position advances.
+    connect(this, &Backend::selectedAyahIdChanged, this, [this] { savePlayerState(true); });
+    connect(this, &Backend::reciterIndexChanged, this, [this] { savePlayerState(true); });
+    connect(this, &Backend::repeatModeChanged, this, [this] { savePlayerState(true); });
+    connect(this, &Backend::positionMsChanged, this, [this] { savePlayerState(false); });
+    connect(this, &Backend::playingChanged, this, [this] {
+        if (!m_playing)
+            savePlayerState(true);
+    });
+    if (QCoreApplication::instance()) {
+        connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
+            savePlayerState(true);
+        });
+    }
+    refreshCacheInfo();
+}
+
+void Backend::savePlayerState(bool force) {
+    if (m_restoring || !m_settings)
+        return;
+    const qint64 now = m_stateClock.elapsed();
+    if (!force && now - m_lastStateSaveMs < 2000)
+        return;
+    m_lastStateSaveMs = now;
+    m_settings->setValue(QStringLiteral("lastAyahId"), m_selectedAyahId);
+    m_settings->setValue(QStringLiteral("lastPositionMs"),
+                         m_currentAyahId == m_selectedAyahId ? m_positionMs : 0);
+    m_settings->setValue(QStringLiteral("reciterIndex"), m_reciterIndex);
+    m_settings->setValue(QStringLiteral("repeatMode"), m_repeatMode);
+    m_settings->sync();
+}
+
+void Backend::restorePlayerState() {
+    if (!m_hasData || !m_settings)
+        return;
+    const int ayahId = m_settings->value(QStringLiteral("lastAyahId")).toInt();
+    const qint64 pos = m_settings->value(QStringLiteral("lastPositionMs")).toLongLong();
+    const int reciter = m_settings->value(QStringLiteral("reciterIndex")).toInt();
+    const int repeat = m_settings->value(QStringLiteral("repeatMode")).toInt();
+    m_restoring = true;
+    if (reciter >= 0 && reciter < m_reciterNames.count())
+        m_reciterIndex = reciter;
+    if (repeat >= 0 && repeat <= 3)
+        m_repeatMode = repeat;
+    if (ayahId >= 1 && ayahId <= m_ayahs.count()) {
+        const int sura = ayahSurah(ayahId);
+        if (sura > 0 && sura != m_selectedSurahId) {
+            m_selectedSurahId = sura;
+            refreshSurahAyahs();
+        }
+        m_selectedAyahId = ayahId;
+        if (pos > 0) {
+            m_pendingSeekMs = pos;
+            m_pendingSeekAyahId = ayahId;
+            loadAyah(ayahId, false);
+        }
+    }
+    m_restoring = false;
+}
+
+QString Backend::defaultCacheDir() {
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (dir.isEmpty())
+        dir = QDir::tempPath() + QStringLiteral("/quran");
+    return QDir::cleanPath(dir);
 }
 
 Backend::~Backend() = default;
@@ -170,11 +260,16 @@ void Backend::load() {
     m_reciterUrls = data.reciterUrls;
     m_hasData = true;
     refreshSurahAyahs();
+    restorePlayerState();
     emit hasDataChanged();
     emit surahsChanged();
     emit ayahsChanged();
     emit surahAyahsChanged();
+    emit selectedSurahIdChanged();
+    emit selectedAyahIdChanged();
     emit reciterNamesChanged();
+    emit reciterIndexChanged();
+    emit repeatModeChanged();
 }
 
 bool Backend::hasData() const { return m_hasData; }
@@ -198,6 +293,136 @@ bool Backend::playing() const { return m_playing; }
 qint64 Backend::positionMs() const { return m_positionMs; }
 
 qint64 Backend::durationMs() const { return m_durationMs; }
+
+QString Backend::cacheDir() const { return m_cacheDir; }
+
+qint64 Backend::cacheSizeBytes() const { return m_cacheSizeBytes; }
+
+int Backend::cachedCount() const { return m_cachedCount; }
+
+bool Backend::downloading() const { return m_downloading; }
+
+int Backend::arabicFontSize() const { return m_arabicFontSize; }
+
+bool Backend::showTransliteration() const { return m_showTransliteration; }
+
+int Backend::transliterationFontSize() const { return m_transliterationFontSize; }
+
+bool Backend::showTranslation() const { return m_showTranslation; }
+
+int Backend::translationFontSize() const { return m_translationFontSize; }
+
+bool Backend::showDefinitions() const { return m_showDefinitions; }
+
+int Backend::definitionsFontSize() const { return m_definitionsFontSize; }
+
+bool Backend::showEnglish() const { return m_showEnglish; }
+
+bool Backend::showBangla() const { return m_showBangla; }
+
+void Backend::setArabicFontSize(int size) {
+    const int clamped = qMax(14, qMin(56, size));
+    if (m_arabicFontSize == clamped)
+        return;
+    m_arabicFontSize = clamped;
+    if (m_settings)
+        m_settings->setValue(QStringLiteral("arabicFontSize"), clamped);
+    emit arabicFontSizeChanged();
+}
+
+void Backend::setShowTransliteration(bool show) {
+    if (m_showTransliteration == show)
+        return;
+    m_showTransliteration = show;
+    if (m_settings)
+        m_settings->setValue(QStringLiteral("showTransliteration"), show);
+    emit showTransliterationChanged();
+}
+
+void Backend::setTransliterationFontSize(int size) {
+    const int clamped = qMax(10, qMin(40, size));
+    if (m_transliterationFontSize == clamped)
+        return;
+    m_transliterationFontSize = clamped;
+    if (m_settings)
+        m_settings->setValue(QStringLiteral("transliterationFontSize"), clamped);
+    emit transliterationFontSizeChanged();
+}
+
+void Backend::setShowTranslation(bool show) {
+    if (m_showTranslation == show)
+        return;
+    m_showTranslation = show;
+    if (m_settings)
+        m_settings->setValue(QStringLiteral("showTranslation"), show);
+    emit showTranslationChanged();
+}
+
+void Backend::setTranslationFontSize(int size) {
+    const int clamped = qMax(10, qMin(40, size));
+    if (m_translationFontSize == clamped)
+        return;
+    m_translationFontSize = clamped;
+    if (m_settings)
+        m_settings->setValue(QStringLiteral("translationFontSize"), clamped);
+    emit translationFontSizeChanged();
+}
+
+void Backend::setShowDefinitions(bool show) {
+    if (m_showDefinitions == show)
+        return;
+    m_showDefinitions = show;
+    if (m_settings)
+        m_settings->setValue(QStringLiteral("showDefinitions"), show);
+    emit showDefinitionsChanged();
+}
+
+void Backend::setDefinitionsFontSize(int size) {
+    const int clamped = qMax(10, qMin(40, size));
+    if (m_definitionsFontSize == clamped)
+        return;
+    m_definitionsFontSize = clamped;
+    if (m_settings)
+        m_settings->setValue(QStringLiteral("definitionsFontSize"), clamped);
+    emit definitionsFontSizeChanged();
+}
+
+void Backend::setShowEnglish(bool show) {
+    if (m_showEnglish == show)
+        return;
+    m_showEnglish = show;
+    if (m_settings)
+        m_settings->setValue(QStringLiteral("showEnglish"), show);
+    emit showEnglishChanged();
+}
+
+void Backend::setShowBangla(bool show) {
+    if (m_showBangla == show)
+        return;
+    m_showBangla = show;
+    if (m_settings)
+        m_settings->setValue(QStringLiteral("showBangla"), show);
+    emit showBanglaChanged();
+}
+
+int Backend::repeatMode() const { return m_repeatMode; }
+
+void Backend::setRepeatMode(int mode) {
+    if (mode < 0 || mode > 3 || m_repeatMode == mode)
+        return;
+    m_repeatMode = mode;
+    if (mode != 0)
+        m_surahFinished = false;
+    emit repeatModeChanged();
+}
+
+void Backend::cycleRepeatMode() {
+    setRepeatMode((m_repeatMode + 1) % 4);
+}
+
+QString Backend::cachedFilePath(int ayahId) const {
+    return cachedFilePathFor(ayahId);
+}
 
 int Backend::ayahSurah(int ayahId) const {
     if (ayahId < 1 || ayahId > m_ayahs.count())
@@ -285,6 +510,13 @@ void Backend::play() {
         playSurah();
         return;
     }
+    // While the selected ayah downloads, playing means playing it as
+    // soon as the download lands; the not-yet-loaded source must not be
+    // mistaken for the loaded ayah.
+    if (isDownloading(m_selectedAyahId)) {
+        m_pendingAutoplay[cachedFilePathFor(m_selectedAyahId)] = true;
+        return;
+    }
     // Resume in place when the selected ayah is still loaded; only a
     // different ayah, or a finished one, loads from its start.
     const bool loaded = m_currentAyahId == m_selectedAyahId && m_player->source().isValid()
@@ -319,6 +551,11 @@ void Backend::playFromAyah(int id) {
 }
 
 void Backend::pause() {
+    // Pausing while the ayah downloads also cancels its autoplay on
+    // arrival; the file still lands in the cache for next time.
+    const QString path = cachedFilePathFor(m_selectedAyahId);
+    if (m_pendingAutoplay.contains(path))
+        m_pendingAutoplay[path] = false;
     if (m_player)
         m_player->pause();
 }
@@ -336,6 +573,10 @@ void Backend::restart() {
         return;
     }
     m_surahFinished = false;
+    if (isDownloading(m_selectedAyahId)) {
+        m_pendingAutoplay[cachedFilePathFor(m_selectedAyahId)] = true;
+        return;
+    }
     if (m_currentAyahId != m_selectedAyahId) {
         loadAyah(m_selectedAyahId, true);
         return;
@@ -364,8 +605,22 @@ void Backend::seekBy(qint64 deltaMs) {
 void Backend::nextAyah() {
     const QList<int> ids = surahAyahIds();
     const int at = ids.indexOf(m_currentAyahId > 0 ? m_currentAyahId : m_selectedAyahId);
-    if (at < 0 || at + 1 >= ids.count())
+    if (at < 0)
         return;
+    if (at + 1 >= ids.count()) {
+        // Keep-reading mode crosses into the next surah (wrapping).
+        if (m_repeatMode != 3 || m_surahs.isEmpty())
+            return;
+        const bool wasPlaying = m_playing;
+        const int nextSura = m_selectedSurahId >= m_surahs.count() ? 1 : m_selectedSurahId + 1;
+        selectSurahInternal(nextSura);
+        const QList<int> nextIds = surahAyahIds();
+        if (!nextIds.isEmpty())
+            selectAyah(nextIds.first());
+        if (m_player)
+            loadAyah(m_selectedAyahId, wasPlaying);
+        return;
+    }
     const bool wasPlaying = m_playing;
     selectAyah(ids.at(at + 1));
     if (m_player)
@@ -381,6 +636,18 @@ void Backend::previousAyah() {
     const QList<int> ids = surahAyahIds();
     const int at = ids.indexOf(m_currentAyahId > 0 ? m_currentAyahId : m_selectedAyahId);
     if (at <= 0) {
+        // Keep-reading mode crosses back into the previous surah.
+        if (at == 0 && m_repeatMode == 3 && !m_surahs.isEmpty()) {
+            const bool wasPlaying = m_playing;
+            const int prevSura = m_selectedSurahId <= 1 ? m_surahs.count() : m_selectedSurahId - 1;
+            selectSurahInternal(prevSura);
+            const QList<int> prevIds = surahAyahIds();
+            if (!prevIds.isEmpty())
+                selectAyah(prevIds.last());
+            if (m_player)
+                loadAyah(m_selectedAyahId, wasPlaying);
+            return;
+        }
         seekTo(0);
         return;
     }
@@ -399,11 +666,48 @@ QUrl Backend::sourceUrl(int ayahId) const {
     return QUrl(m_reciterUrls.at(reciter) + QString::number(ayahId) + ".mp3");
 }
 
+QString Backend::reciterSegment() const {
+    if (m_reciterUrls.isEmpty())
+        return QStringLiteral("reciter%1").arg(m_reciterIndex);
+    const int reciter = qMin(m_reciterIndex, m_reciterUrls.count() - 1);
+    QString base = m_reciterUrls.at(reciter);
+    while (base.endsWith(QLatin1Char('/')))
+        base.chop(1);
+    QString segment = base.section(QLatin1Char('/'), -1);
+    for (QChar &ch : segment) {
+        if (!ch.isLetterOrNumber() && ch != QLatin1Char('.') && ch != QLatin1Char('-') && ch != QLatin1Char('_'))
+            ch = QLatin1Char('_');
+    }
+    return segment.isEmpty() ? QStringLiteral("reciter%1").arg(reciter) : segment;
+}
+
+QString Backend::cachedFilePathFor(int ayahId) const {
+    return QDir(m_cacheDir).filePath(reciterSegment() + QLatin1Char('/') + QString::number(ayahId) + QStringLiteral(".mp3"));
+}
+
+bool Backend::isDownloading(int ayahId) const {
+    return m_downloads.contains(cachedFilePathFor(ayahId));
+}
+
 void Backend::loadAyah(int ayahId, bool autoplay) {
     ensurePlayer();
-    const QUrl url = sourceUrl(ayahId);
-    if (url.isEmpty())
+    if (sourceUrl(ayahId).isEmpty())
         return;
+    m_currentAyahId = ayahId;
+    updateDownloading();
+    const QString path = cachedFilePathFor(ayahId);
+    const QFileInfo info(path);
+    if (info.exists() && info.size() > 0) {
+        setSourceNow(ayahId, QUrl::fromLocalFile(path), autoplay);
+        return;
+    }
+    // Not cached yet: silence until the download lands, then play from
+    // the cache file. The download itself persists for every later run.
+    m_player->pause();
+    startDownload(ayahId, autoplay);
+}
+
+void Backend::setSourceNow(int ayahId, const QUrl &url, bool autoplay) {
     m_currentAyahId = ayahId;
     m_surahFinished = false;
     m_positionMs = 0;
@@ -415,6 +719,165 @@ void Backend::loadAyah(int ayahId, bool autoplay) {
         m_player->play();
     else
         m_player->pause();
+}
+
+void Backend::startDownload(int ayahId, bool autoplay) {
+    const QString path = cachedFilePathFor(ayahId);
+    if (m_downloads.contains(path)) {
+        m_pendingAutoplay[path] = autoplay;
+        updateDownloading();
+        return;
+    }
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QNetworkRequest request(sourceUrl(ayahId));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("quran/0.1"));
+    QNetworkReply *reply = m_net->get(request);
+    reply->setProperty("cachePath", path);
+    reply->setProperty("ayahId", ayahId);
+    m_downloads.insert(path, reply);
+    m_downloadAyah.insert(path, ayahId);
+    m_pendingAutoplay.insert(path, autoplay);
+    connect(reply, &QNetworkReply::finished, this, [this, reply] { onDownloadFinished(reply); });
+    updateDownloading();
+}
+
+void Backend::onDownloadFinished(QNetworkReply *reply) {
+    const QString path = reply->property("cachePath").toString();
+    const int ayahId = reply->property("ayahId").toInt();
+    const bool autoplay = m_pendingAutoplay.take(path);
+    m_downloads.remove(path);
+    m_downloadAyah.remove(path);
+    bool ok = reply->error() == QNetworkReply::NoError
+              && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200;
+    const QByteArray bytes = ok ? reply->readAll() : QByteArray();
+    reply->deleteLater();
+    ok = ok && !bytes.isEmpty();
+    if (ok) {
+        const QString partPath = path + QStringLiteral(".part");
+        QFile part(partPath);
+        if (part.open(QIODevice::WriteOnly) && part.write(bytes) == bytes.size()) {
+            part.close();
+            QFile::remove(path);
+            ok = QFile::rename(partPath, path);
+        } else {
+            ok = false;
+            QFile::remove(partPath);
+        }
+        if (ok)
+            refreshCacheInfo();
+        else
+            qWarning() << "Caching the downloaded ayah failed:" << path;
+    } else {
+        qWarning() << "Downloading ayah" << ayahId << "failed; streaming it instead.";
+    }
+    updateDownloading();
+    if (ayahId == m_currentAyahId) {
+        if (ok)
+            setSourceNow(ayahId, QUrl::fromLocalFile(path), autoplay);
+        else
+            setSourceNow(ayahId, sourceUrl(ayahId), autoplay);
+    }
+}
+
+void Backend::cancelDownloads() {
+    for (auto it = m_downloads.begin(); it != m_downloads.end(); ++it) {
+        it.value()->disconnect();
+        it.value()->abort();
+        it.value()->deleteLater();
+    }
+    m_downloads.clear();
+    m_downloadAyah.clear();
+    m_pendingAutoplay.clear();
+    updateDownloading();
+}
+
+void Backend::updateDownloading() {
+    const bool now = m_currentAyahId > 0 && m_downloadAyah.values().contains(m_currentAyahId);
+    if (m_downloading != now) {
+        m_downloading = now;
+        emit downloadingChanged();
+    }
+}
+
+void Backend::refreshCacheInfo() {
+    // Manual walk with entry-list snapshots: QDirIterator over the cache
+    // proved able to spin on a directory here, and a snapshot list is
+    // also what clearCache needs before it deletes anything.
+    qint64 size = 0;
+    int count = 0;
+    const QList<QFileInfo> files = cachedFiles();
+    for (const QFileInfo &info : files) {
+        size += info.size();
+        ++count;
+    }
+    if (size != m_cacheSizeBytes || count != m_cachedCount) {
+        m_cacheSizeBytes = size;
+        m_cachedCount = count;
+        emit cacheInfoChanged();
+    }
+}
+
+QList<QFileInfo> Backend::cachedFiles() const {
+    QList<QFileInfo> files;
+    if (!QDir(m_cacheDir).exists())
+        return files;
+    QList<QString> pending{m_cacheDir};
+    while (!pending.isEmpty()) {
+        const QString dirPath = pending.takeLast();
+        const QDir dir(dirPath);
+        for (const QFileInfo &info : dir.entryInfoList({QStringLiteral("*.mp3"), QStringLiteral("*.part")}, QDir::Files))
+            files << info;
+        for (const QFileInfo &info : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+            pending << info.filePath();
+    }
+    return files;
+}
+
+void Backend::switchCacheDir(const QString &dir, bool persist) {
+    if (dir == m_cacheDir)
+        return;
+    const bool wasPlaying = m_playing;
+    const qint64 pos = m_positionMs;
+    const int current = m_currentAyahId;
+    cancelDownloads();
+    m_cacheDir = dir;
+    QDir().mkpath(m_cacheDir);
+    if (persist)
+        m_settings->setValue(QStringLiteral("cacheDir"), m_cacheDir);
+    else
+        m_settings->remove(QStringLiteral("cacheDir"));
+    emit cacheDirChanged();
+    refreshCacheInfo();
+    if (current > 0 && m_player) {
+        m_pendingSeekMs = wasPlaying ? pos : 0;
+        m_pendingSeekAyahId = current;
+        loadAyah(current, wasPlaying);
+    }
+}
+
+void Backend::setCacheDir(const QString &path) {
+    const QString trimmed = path.trimmed();
+    if (trimmed.isEmpty()) {
+        resetCacheDir();
+        return;
+    }
+    switchCacheDir(QDir::cleanPath(trimmed), true);
+}
+
+void Backend::resetCacheDir() {
+    switchCacheDir(defaultCacheDir(), false);
+}
+
+void Backend::openCacheDir() {
+    QDir().mkpath(m_cacheDir);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(m_cacheDir));
+}
+
+void Backend::clearCache() {
+    cancelDownloads();
+    for (const QFileInfo &info : cachedFiles())
+        QFile::remove(info.filePath());
+    refreshCacheInfo();
 }
 
 void Backend::ensurePlayer() {
@@ -440,6 +903,14 @@ void Backend::ensurePlayer() {
             m_durationMs = duration;
             emit durationMsChanged();
         }
+        if (duration > 0 && m_pendingSeekMs > 0) {
+            const qint64 seek = m_pendingSeekMs;
+            const bool forCurrent = m_currentAyahId == m_pendingSeekAyahId;
+            m_pendingSeekMs = 0;
+            m_pendingSeekAyahId = 0;
+            if (forCurrent)
+                seekTo(seek);
+        }
     });
     // A whole surah plays through: at the end of an ayah the next one in
     // the surah starts, and after the last ayah playback stops.
@@ -448,11 +919,30 @@ void Backend::ensurePlayer() {
             return;
         const QList<int> ids = surahAyahIds();
         const int at = ids.indexOf(m_currentAyahId);
-        if (at >= 0 && at + 1 < ids.count()) {
+        if (m_repeatMode == 2) {
+            // Repeat the ayah: it starts again at once.
+            loadAyah(m_currentAyahId, true);
+        } else if (at >= 0 && at + 1 < ids.count()) {
             const int next = ids.at(at + 1);
             m_selectedAyahId = next;
             emit selectedAyahIdChanged();
             loadAyah(next, true);
+        } else if (m_repeatMode == 1 && !ids.isEmpty()) {
+            // Repeat the surah: back to its first ayah.
+            const int first = ids.first();
+            m_selectedAyahId = first;
+            emit selectedAyahIdChanged();
+            loadAyah(first, true);
+        } else if (m_repeatMode == 3) {
+            // Keep reading: on into the next surah, wrapping at the end.
+            const int nextSura = m_selectedSurahId >= m_surahs.count() ? 1 : m_selectedSurahId + 1;
+            selectSurahInternal(nextSura);
+            const QList<int> nextIds = surahAyahIds();
+            if (!nextIds.isEmpty()) {
+                m_selectedAyahId = nextIds.first();
+                emit selectedAyahIdChanged();
+                loadAyah(nextIds.first(), true);
+            }
         } else {
             m_surahFinished = true;
             if (m_playing) {

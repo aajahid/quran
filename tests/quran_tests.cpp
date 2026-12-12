@@ -10,6 +10,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -174,6 +175,10 @@ private slots:
         Backend backend;
         backend.load();
         QTRY_VERIFY_WITH_TIMEOUT(backend.hasData(), 15000);
+        // A restored last state may land anywhere; start from ayah 1.
+        backend.selectAyah(1);
+        backend.setReciter(0);
+        backend.setRepeatMode(0);
         QCOMPARE(backend.ayahs().count(), 6236);
         QCOMPARE(backend.reciterNames().count(), 3);
         QCOMPARE(backend.selectedAyahId(), 1);
@@ -201,6 +206,131 @@ private slots:
         QCOMPARE(backend.durationMs(), 0);
         backend.seekBy(5000);
         QCOMPARE(backend.positionMs(), 0);
+
+        // Repeat cycles off, surah, ayah, then continue-to-next-surah.
+        QCOMPARE(backend.repeatMode(), 0);
+        backend.cycleRepeatMode();
+        QCOMPARE(backend.repeatMode(), 1);
+        backend.cycleRepeatMode();
+        QCOMPARE(backend.repeatMode(), 2);
+        backend.cycleRepeatMode();
+        QCOMPARE(backend.repeatMode(), 3);
+        backend.cycleRepeatMode();
+        QCOMPARE(backend.repeatMode(), 0);
+        backend.setRepeatMode(2);
+        QCOMPARE(backend.repeatMode(), 2);
+        backend.setRepeatMode(99);
+        QCOMPARE(backend.repeatMode(), 2);
+        backend.setRepeatMode(0);
+
+        // Arabic text size persists and clamps to a readable range.
+        const int originalArabicSize = backend.arabicFontSize();
+        QVERIFY(originalArabicSize >= 14 && originalArabicSize <= 56);
+        backend.setArabicFontSize(32);
+        QCOMPARE(backend.arabicFontSize(), 32);
+        QCOMPARE(QSettings(QStringLiteral("aaj"), QStringLiteral("quran")).value(QStringLiteral("arabicFontSize")).toInt(), 32);
+        backend.setArabicFontSize(999);
+        QCOMPARE(backend.arabicFontSize(), 56);
+        backend.setArabicFontSize(1);
+        QCOMPARE(backend.arabicFontSize(), 14);
+        backend.setArabicFontSize(originalArabicSize);
+
+        // Display sections can be hidden and resized, persistently.
+        {
+            const bool origShowTransliteration = backend.showTransliteration();
+            const int origTransliterationSize = backend.transliterationFontSize();
+            const bool origShowTranslation = backend.showTranslation();
+            const int origTranslationSize = backend.translationFontSize();
+            const bool origShowDefinitions = backend.showDefinitions();
+            const int origDefinitionsSize = backend.definitionsFontSize();
+            const bool origShowEnglish = backend.showEnglish();
+            const bool origShowBangla = backend.showBangla();
+            backend.setShowTransliteration(false);
+            QVERIFY(!backend.showTransliteration());
+            QCOMPARE(QSettings(QStringLiteral("aaj"), QStringLiteral("quran")).value(QStringLiteral("showTransliteration")).toBool(), false);
+            backend.setTransliterationFontSize(22);
+            QCOMPARE(backend.transliterationFontSize(), 22);
+            backend.setTransliterationFontSize(999);
+            QCOMPARE(backend.transliterationFontSize(), 40);
+            backend.setTranslationFontSize(18);
+            QCOMPARE(backend.translationFontSize(), 18);
+            QCOMPARE(QSettings(QStringLiteral("aaj"), QStringLiteral("quran")).value(QStringLiteral("translationFontSize")).toInt(), 18);
+            backend.setShowDefinitions(false);
+            QVERIFY(!backend.showDefinitions());
+            backend.setDefinitionsFontSize(12);
+            QCOMPARE(backend.definitionsFontSize(), 12);
+            backend.setShowTransliteration(origShowTransliteration);
+            backend.setTransliterationFontSize(origTransliterationSize);
+            backend.setShowTranslation(origShowTranslation);
+            backend.setTranslationFontSize(origTranslationSize);
+            backend.setShowDefinitions(origShowDefinitions);
+            backend.setDefinitionsFontSize(origDefinitionsSize);
+            backend.setShowEnglish(false);
+            QVERIFY(!backend.showEnglish());
+            QCOMPARE(QSettings(QStringLiteral("aaj"), QStringLiteral("quran")).value(QStringLiteral("showEnglish")).toBool(), false);
+            backend.setShowBangla(false);
+            QVERIFY(!backend.showBangla());
+            backend.setShowEnglish(origShowEnglish);
+            backend.setShowBangla(origShowBangla);
+        }
+
+        // Last player state survives into a fresh Backend on load.
+        {
+            const QString savedCacheDir = QSettings(QStringLiteral("aaj"), QStringLiteral("quran"))
+                                              .value(QStringLiteral("cacheDir")).toString();
+            const bool hadCacheDir = QSettings(QStringLiteral("aaj"), QStringLiteral("quran"))
+                                         .contains(QStringLiteral("cacheDir"));
+            QTemporaryDir stateCacheDir;
+            QVERIFY(stateCacheDir.isValid());
+            backend.setCacheDir(stateCacheDir.path());
+            backend.selectAyah(500);
+            const int expectedSura = backend.selectedSurahId();
+            backend.setReciter(2);
+            backend.setRepeatMode(3);
+            QCOMPARE(QSettings(QStringLiteral("aaj"), QStringLiteral("quran")).value(QStringLiteral("lastAyahId")).toInt(), 500);
+            QCOMPARE(QSettings(QStringLiteral("aaj"), QStringLiteral("quran")).value(QStringLiteral("reciterIndex")).toInt(), 2);
+            QCOMPARE(QSettings(QStringLiteral("aaj"), QStringLiteral("quran")).value(QStringLiteral("repeatMode")).toInt(), 3);
+            Backend restored;
+            restored.load();
+            QCOMPARE(restored.selectedAyahId(), 500);
+            QCOMPARE(restored.selectedSurahId(), expectedSura);
+            QCOMPARE(restored.reciterIndex(), 2);
+            QCOMPARE(restored.repeatMode(), 3);
+            QCOMPARE(restored.cacheDir(), stateCacheDir.path());
+            if (hadCacheDir)
+                backend.setCacheDir(savedCacheDir);
+            else
+                backend.resetCacheDir();
+            backend.setRepeatMode(0);
+            backend.selectAyah(1);
+        }
+
+        // The audio cache: the folder can be shown, moved, and cleared,
+        // and a moved folder is remembered across runs.
+        const QString originalCacheDir = backend.cacheDir();
+        QVERIFY(!originalCacheDir.isEmpty());
+        QSettings settings(QStringLiteral("aaj"), QStringLiteral("quran"));
+        const bool hadCacheDir = settings.contains(QStringLiteral("cacheDir"));
+        const QString savedCacheDir = settings.value(QStringLiteral("cacheDir")).toString();
+        QTemporaryDir cacheDir;
+        QVERIFY(cacheDir.isValid());
+        backend.setCacheDir(cacheDir.path());
+        QCOMPARE(backend.cacheDir(), cacheDir.path());
+        QCOMPARE(QSettings(QStringLiteral("aaj"), QStringLiteral("quran")).value(QStringLiteral("cacheDir")).toString(),
+                 cacheDir.path());
+        const QString cached = backend.cachedFilePath(1);
+        QVERIFY(cached.startsWith(cacheDir.path()));
+        QVERIFY(QDir().mkpath(QFileInfo(cached).absolutePath()));
+        QVERIFY(write(cached, "fake mp3"));
+        backend.clearCache();
+        QVERIFY(!QFile::exists(cached));
+        QCOMPARE(backend.cachedCount(), 0);
+        QCOMPARE(backend.cacheSizeBytes(), 0);
+        if (hadCacheDir)
+            backend.setCacheDir(savedCacheDir);
+        else
+            backend.resetCacheDir();
+        QCOMPARE(backend.cacheDir(), hadCacheDir ? savedCacheDir : originalCacheDir);
     }
 
     void themeFallsBack() {
@@ -426,12 +556,21 @@ private slots:
         QVERIFY(window->findChild<QQuickItem *>("seekSlider"));
         QVERIFY(window->findChild<QQuickItem *>("playButton"));
         QVERIFY(window->findChild<QQuickItem *>("minimizeButton"));
+        QVERIFY(window->findChild<QQuickItem *>("settingsButton"));
+        QVERIFY(window->findChild<QQuickItem *>("repeatButton"));
+        QVERIFY(window->findChild<QObject *>("settingsPopup"));
+        QVERIFY(window->findChild<QQuickItem *>("arabicSizeSlider"));
+        QVERIFY(window->findChild<QQuickItem *>("showTransliterationSwitch"));
+        QVERIFY(window->findChild<QQuickItem *>("showEnglishSwitch"));
+        QVERIFY(window->findChild<QQuickItem *>("showBanglaSwitch"));
+        auto *transliterationSlider = window->findChild<QQuickItem *>("transliterationSizeSlider");
+        QVERIFY(transliterationSlider);
         auto *surahTitle = window->findChild<QQuickItem *>("selectedSurahTitle");
         QVERIFY(surahTitle);
-        const QVariantMap firstSurah = backend.surahs().at(0).value<QVariantMap>();
+        const QVariantMap selectedSurah = backend.surahs().at(backend.selectedSurahId() - 1).value<QVariantMap>();
         QCOMPARE(surahTitle->property("text").toString(),
-                 firstSurah.value("id").toString() + ". " + firstSurah.value("name").toString() + "  "
-                     + firstSurah.value("nameAr").toString());
+                 selectedSurah.value("id").toString() + ". " + selectedSurah.value("name").toString() + "  "
+                     + selectedSurah.value("nameAr").toString());
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');
@@ -441,6 +580,18 @@ private slots:
         QTRY_VERIFY(!help->property("visible").toBool());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+
+        // The size slider follows its section's toggle (checked with the
+        // settings popup open, where visibility is meaningful).
+        auto *settingsPopup = window->findChild<QObject *>("settingsPopup");
+        backend.setShowTransliteration(true);
+        QMetaObject::invokeMethod(settingsPopup, "open");
+        QTRY_VERIFY(transliterationSlider->property("visible").toBool());
+        backend.setShowTransliteration(false);
+        QTRY_VERIFY(!transliterationSlider->property("visible").toBool());
+        backend.setShowTransliteration(true);
+        QMetaObject::invokeMethod(settingsPopup, "close");
+        QTRY_VERIFY(!settingsPopup->property("opened").toBool());
         QCoreApplication::removeTranslator(&translator);
     }
 };

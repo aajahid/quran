@@ -57,6 +57,9 @@ MprisPlayer::MprisPlayer(Backend *backend, QObject *parent)
             {QStringLiteral("CanGoPrevious"), canGoPrevious()},
         });
     });
+    connect(m_backend, &Backend::repeatModeChanged, this, [this] {
+        notifyPlayer({{QStringLiteral("LoopStatus"), loopStatus()}});
+    });
     connect(m_backend, &Backend::reciterIndexChanged, this, [this] {
         notifyPlayer({{QStringLiteral("Metadata"), metadata()}});
     });
@@ -64,6 +67,17 @@ MprisPlayer::MprisPlayer(Backend *backend, QObject *parent)
 
 bool MprisPlayer::hasMedia() const {
     return m_backend->durationMs() > 0;
+}
+
+QString MprisPlayer::loopStatus() const {
+    switch (m_backend->repeatMode()) {
+    case 1:
+        return QStringLiteral("Playlist");
+    case 2:
+        return QStringLiteral("Track");
+    default:
+        return QStringLiteral("None");
+    }
 }
 
 QString MprisPlayer::playbackStatus() const {
@@ -192,6 +206,10 @@ MprisPlayerAdaptor::MprisPlayerAdaptor(MprisPlayer *parent)
 
 QString MprisPlayerAdaptor::playbackStatus() const {
     return m_player->playbackStatus();
+}
+
+QString MprisPlayerAdaptor::loopStatus() const {
+    return m_player->loopStatus();
 }
 
 QVariantMap MprisPlayerAdaptor::metadata() const {

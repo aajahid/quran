@@ -18,6 +18,7 @@ public:
     explicit MprisPlayer(Backend *backend, QObject *parent = nullptr);
 
     QString playbackStatus() const;
+    QString loopStatus() const;
     QVariantMap metadata() const;
     qint64 positionUs() const;
     bool canGoNext() const;
@@ -100,7 +101,7 @@ class MprisPlayerAdaptor : public QDBusAbstractAdaptor {
 public:
     explicit MprisPlayerAdaptor(MprisPlayer *parent);
     QString playbackStatus() const;
-    QString loopStatus() const { return QStringLiteral("None"); }
+    QString loopStatus() const;
     bool shuffle() const { return false; }
     double rate() const { return 1.0; }
     QVariantMap metadata() const;

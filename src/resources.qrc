@@ -2,6 +2,14 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="MediaIcon.qml">MediaIcon.qml</file>
+        <file alias="icons/play.png">icons/play.png</file>
+        <file alias="icons/pause.png">icons/pause.png</file>
+        <file alias="icons/previous.png">icons/previous.png</file>
+        <file alias="icons/next.png">icons/next.png</file>
+        <file alias="icons/restart.png">icons/restart.png</file>
+        <file alias="icons/repeat.png">icons/repeat.png</file>
+        <file alias="icons/settings.png">icons/settings.png</file>
+        <file alias="icons/minimize.png">icons/minimize.png</file>
         <file alias="quran.svg">../share/quran.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

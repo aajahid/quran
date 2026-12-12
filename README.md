@@ -38,6 +38,8 @@ For development, `./bin/reload` rebuilds, reinstalls, closes any running instanc
 
 ![Quran playing in the Omarchy bar, coral icon beside the clock](screenshots/bar-playing.png)
 
+![Quran popup in the Omarchy bar, showing the current ayah and playback controls](screenshots/bar-popup.png)
+
 Copy it into place and add it to the center section:
 
 ```sh

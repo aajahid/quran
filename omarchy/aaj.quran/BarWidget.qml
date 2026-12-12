@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import Quickshell.Services.Mpris
 import qs.Commons
 import qs.Commons as Commons
@@ -99,31 +100,38 @@ BarWidget {
       width: parent.width
       spacing: Style.space(10)
 
-      Row {
+      RowLayout {
         width: parent.width
         spacing: Style.space(8)
 
         Text {
-          id: titleText
+          Layout.fillWidth: true
           textFormat: Text.PlainText
           text: strings.t("title")
           color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.subtitle
           font.bold: true
-          anchors.verticalCenter: parent.verticalCenter
-        }
-        Item {
-          height: 1
-          width: Math.max(0, parent.width - expandButton.implicitWidth - titleText.implicitWidth - parent.spacing * 2)
         }
 
         // The expand corner: back to the full player window.
-        Button {
-          id: expandButton
-          iconText: "\u{F03CC}"
-          tooltipText: strings.t("openApp")
-          onClicked: root.openApp()
+        Item {
+          Layout.preferredWidth: Style.space(36)
+          Layout.preferredHeight: Style.space(36)
+
+          Text {
+            anchors.centerIn: parent
+            textFormat: Text.PlainText
+            text: "\u{F0293}"
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.icon
+          }
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.openApp()
+          }
         }
       }
 

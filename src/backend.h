@@ -210,6 +210,7 @@ private:
     QList<QFileInfo> cachedFiles() const;
     void switchCacheDir(const QString &dir, bool persist);
     void savePlayerState(bool force);
+    void writeNowPlaying();
     void restorePlayerState();
     static QString defaultCacheDir();
     // The ids of the selected surah's ayahs, in order.

@@ -11,6 +11,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -297,6 +298,14 @@ private slots:
             QCOMPARE(restored.reciterIndex(), 2);
             QCOMPARE(restored.repeatMode(), 3);
             QCOMPARE(restored.cacheDir(), stateCacheDir.path());
+            // The current ayah text is published for the bar popup.
+            const QString nowPlayingPath = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)
+                + QStringLiteral("/quran-now-playing.json");
+            QFile nowPlayingFile(nowPlayingPath);
+            QVERIFY(nowPlayingFile.open(QIODevice::ReadOnly));
+            const QJsonObject nowPlaying = QJsonDocument::fromJson(nowPlayingFile.readAll()).object();
+            QCOMPARE(nowPlaying.value(QStringLiteral("id")).toInt(), 500);
+            QVERIFY(!nowPlaying.value(QStringLiteral("text")).toString().isEmpty());
             if (hadCacheDir)
                 backend.setCacheDir(savedCacheDir);
             else

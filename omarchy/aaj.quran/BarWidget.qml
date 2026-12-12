@@ -1,4 +1,6 @@
 import QtQuick
+import Quickshell
+import Quickshell.Io
 import QtQuick.Layouts
 import Quickshell.Services.Mpris
 import qs.Commons
@@ -20,6 +22,9 @@ BarWidget {
   readonly property bool playing: player ? player.isPlaying : false
   readonly property string title: player ? plain(player.trackTitle) : ""
   readonly property string artist: player ? plain(player.trackArtist) : ""
+  // Arabic text of the current ayah, published by the app to the
+  // runtime dir and shown in the popup.
+  property string nowPlayingText: ""
 
   property bool popupOpen: false
 
@@ -84,6 +89,24 @@ BarWidget {
         root.popupOpen = !root.popupOpen
       }
     }
+  }
+
+  function readNowPlaying(content) {
+    try {
+      nowPlayingText = plain(JSON.parse(content).text || "")
+    } catch (e) {
+      nowPlayingText = ""
+    }
+  }
+
+  FileView {
+    id: nowPlayingFile
+    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/quran-now-playing.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.readNowPlaying(text())
+    onLoadFailed: root.readNowPlaying("")
   }
 
   PopupCard {
@@ -170,6 +193,20 @@ BarWidget {
             font.pixelSize: Style.font.caption
           }
         }
+      }
+
+      Text {
+        visible: root.nowPlayingText !== ""
+        width: parent.width
+        textFormat: Text.PlainText
+        text: root.nowPlayingText
+        color: Commons.Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.subtitle
+        horizontalAlignment: Text.AlignRight
+        wrapMode: Text.Wrap
+        maximumLineCount: 6
+        elide: Text.ElideRight
       }
 
       Item {

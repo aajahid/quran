@@ -181,6 +181,7 @@ Backend::Backend(const QString &dataPath, QObject *parent)
     // settings: immediately on track or mode changes and pauses,
     // throttled to every two seconds while the position advances.
     connect(this, &Backend::selectedAyahIdChanged, this, [this] { savePlayerState(true); });
+    connect(this, &Backend::selectedAyahIdChanged, this, [this] { writeNowPlaying(); });
     connect(this, &Backend::reciterIndexChanged, this, [this] { savePlayerState(true); });
     connect(this, &Backend::repeatModeChanged, this, [this] { savePlayerState(true); });
     connect(this, &Backend::positionMsChanged, this, [this] { savePlayerState(false); });
@@ -270,6 +271,31 @@ void Backend::load() {
     emit reciterNamesChanged();
     emit reciterIndexChanged();
     emit repeatModeChanged();
+    writeNowPlaying();
+}
+
+void Backend::writeNowPlaying() {
+    if (!m_hasData || m_selectedAyahId < 1 || m_selectedAyahId > m_ayahs.count())
+        return;
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (dir.isEmpty())
+        dir = QDir::tempPath();
+    const QString path = QDir(dir).filePath(QStringLiteral("quran-now-playing.json"));
+    const QVariantMap ayah = m_ayahs.at(m_selectedAyahId - 1).value<QVariantMap>();
+    QJsonObject object;
+    object.insert(QStringLiteral("id"), ayah.value(QStringLiteral("id")).toInt());
+    object.insert(QStringLiteral("sura"), ayah.value(QStringLiteral("sura")).toInt());
+    object.insert(QStringLiteral("aya"), ayah.value(QStringLiteral("aya")).toInt());
+    object.insert(QStringLiteral("text"), ayah.value(QStringLiteral("text")).toString());
+    const QByteArray bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    const QString tmpPath = path + QStringLiteral(".tmp");
+    QFile tmp(tmpPath);
+    if (!tmp.open(QIODevice::WriteOnly))
+        return;
+    tmp.write(bytes);
+    tmp.close();
+    QFile::remove(path);
+    QFile::rename(tmpPath, path);
 }
 
 bool Backend::hasData() const { return m_hasData; }

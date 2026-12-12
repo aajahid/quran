@@ -34,7 +34,11 @@ For development, `./bin/reload` rebuilds, reinstalls, closes any running instanc
 
 ## Omarchy bar widget
 
-`omarchy/aaj.quran/` contains a bar widget for the Omarchy shell: a center-bar icon showing whether playback is running, with a popup holding the current ayah and Previous, Play/Pause, and Next controls, plus an expand button back to the full app. Copy it into place and add it to the center section:
+`omarchy/aaj.quran/` contains a bar widget for the Omarchy shell: a center-bar icon showing whether playback is running, with a popup holding the current ayah and Previous, Play/Pause, and Next controls, plus an expand button back to the full app.
+
+![Quran playing in the Omarchy bar, coral icon beside the clock](screenshots/bar-playing.png)
+
+Copy it into place and add it to the center section:
 
 ```sh
 cp -r omarchy/aaj.quran ~/.config/omarchy/plugins/
